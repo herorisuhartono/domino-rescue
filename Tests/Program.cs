@@ -1,0 +1,50 @@
+using DominoRescue;
+int total=0;
+void Check(bool value,string label) {
+    if(!value) throw new Exception(label);
+    total++;
+    Console.WriteLine("PASS "+label);
+}
+Cell C(int x,int z)=>new(x,z);
+Part P(int d=0,Tool t=Tool.Domino)=>new(t,d);
+for(int level=0;level<4;level++) {
+    var b=new Board(level);
+    Check(b.Trace().Outcome==End.Empty,$"bench {level+1}: untouched chain stops");
+    Check(Board.Solution(level).All(a=>b.Set(a.Item1,a.Item2)),$"bench {level+1}: solution fits budget and terrain");
+    Check(b.Trace().Outcome==End.Delivered,$"bench {level+1}: solution rings the bell");
+    var before=b.Parts.Count;
+    Check(b.Undo()&&b.Parts.Count==before-1&&b.Trace().Outcome!=End.Delivered,$"bench {level+1}: undo removes last link");
+    var end=Board.Solution(level).Last();
+    Check(b.Set(end.Item1,end.Item2)&&b.Trace().Outcome==End.Delivered,$"bench {level+1}: repair succeeds");
+    Check(!b.Set(b.Starter,P())&&!b.Set(b.Bell,P())&&!b.Set(C(2,1),P()),$"bench {level+1}: reserved squares protected");
+    b.Clear();
+    Check(b.Parts.Count==0&&!b.Undo(),$"bench {level+1}: clear resets edit history");
+}
+var alt=new Board(2);
+Check(Board.Solution(2,true).All(a=>alt.Set(a.Item1,a.Item2))&&alt.Trace().Outcome==End.Delivered,"final bench has a distinct successful route");
+var first=new Board(0);
+Check(!first.Set(C(2,4),P(0,Tool.Ramp)),"first bench keeps ramp locked");
+Check(first.Set(C(2,4),P())&&first.Set(C(3,4),P())&&first.Trace().Outcome==End.Barrier,"solid block stops a chain");
+Check(first.Set(C(3,4),P(2))&&first.Trace().Outcome==End.Cycle,"cycles terminate safely");
+Check(first.Undo()&&first.Trace().Outcome==End.Barrier,"undo restores direction");
+Check(first.Remove(C(3,4))&&first.Trace().Outcome==End.Empty&&first.Undo(),"remove and undo preserve part");
+var water=new Board(1);
+foreach(int x in new[]{2,3,4}) water.Set(C(x,4),P());
+Check(water.Trace().Outcome==End.Water&&!water.Set(C(5,4),P()),"water stops falling piece and denies placement");
+water.Set(C(4,4),P(0,Tool.Ramp)); water.Set(C(6,4),P());
+Check(water.Trace().Activated.Contains(C(6,4)),"ramp jumps over water");
+var fan=new Board(2);
+fan.Set(C(2,4),P(0,Tool.Fan)); fan.Set(C(4,4),P(1));
+Check(fan.Trace().Activated.SequenceEqual(new[]{C(1,4),C(2,4),C(4,4)}),"fan reaches first piece across an empty square");
+fan.Set(C(3,4),P(3));
+Check(fan.Trace().Activated.Contains(C(3,4))&&!fan.Trace().Activated.Contains(C(4,4)),"fan cannot pass through first hit");
+var budget=new Board(1);
+budget.Set(C(2,4),P(0,Tool.Ramp)); budget.Set(C(3,4),P(0,Tool.Ramp));
+Check(!budget.Set(C(4,4),P(0,Tool.Ramp))&&budget.Set(C(2,4),P(1,Tool.Ramp)),"budget blocks extra item but allows rotation");
+Check(budget.Remove(C(3,4))&&budget.Remaining(Tool.Ramp)==1,"remove refunds tool");
+var repeat=new Board(3);
+foreach(var a in Board.Solution(3)) repeat.Set(a.Item1,a.Item2);
+var recorded=repeat.Trace().Activated.ToArray();
+for(int i=0;i<30;i++) if(!recorded.SequenceEqual(repeat.Trace().Activated)) throw new Exception("non-deterministic replay");
+Check(repeat.Parts.Count==recorded.Length-1,"30 repeated runs produce same path without modifying layout");
+Console.WriteLine($"{total} checks passed.");

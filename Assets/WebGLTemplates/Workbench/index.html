@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Domino Rescue</title>
+<style>
+  :root{color-scheme:dark;color:#ffe9c4;background:#1e1c22;font-family:system-ui,sans-serif}
+  *{box-sizing:border-box}
+  body{margin:0;height:100dvh;display:grid;place-items:center;overflow:hidden}
+  canvas{display:block;width:100vw;height:100dvh;outline:none;background:#1e1c22}
+  #loading{position:fixed;inset:0;display:grid;place-items:center;background:#1e1c22}
+  #loading[hidden]{display:none}
+  .card{width:min(420px,calc(100vw - 36px));padding:28px;background:#14292a;border-top:3px solid #f7ba54}
+  .eyebrow{font-size:12px;letter-spacing:.18em;color:#83c9b6;text-transform:uppercase}
+  h1{margin:.35em 0 .5em;font-size:clamp(25px,5vw,40px)}
+  p{line-height:1.45}
+  progress{width:100%;height:10px;accent-color:#f7ba54}
+</style>
+</head>
+<body>
+<canvas id="unity-canvas" width="1280" height="720" aria-label="Domino Rescue game" tabindex="0"></canvas>
+<main id="loading">
+  <div class="card">
+    <div class="eyebrow">The workbench</div>
+    <h1>Domino Rescue</h1>
+    <p id="status" role="status">Winding up Pip…</p>
+    <progress id="progress" max="1" value="0" aria-label="Loading progress"></progress>
+  </div>
+</main>
+<script>
+"use strict";
+const canvas=document.getElementById("unity-canvas");
+const panel=document.getElementById("loading");
+const status=document.getElementById("status");
+const progress=document.getElementById("progress");
+canvas.addEventListener("contextmenu", event=>event.preventDefault());
+const showFailure = error => {
+  progress.hidden=true;
+  status.textContent="The workshop couldn't start. Reload with WebGL enabled in a desktop browser.";
+  console.error(error);
+};
+const build="./Build/";
+const config={
+  dataUrl:build+"{{{ DATA_FILENAME }}}",
+  frameworkUrl:build+"{{{ FRAMEWORK_FILENAME }}}",
+  codeUrl:build+"{{{ CODE_FILENAME }}}",
+#if MEMORY_FILENAME
+  memoryUrl:build+"{{{ MEMORY_FILENAME }}}",
+#endif
+#if SYMBOLS_FILENAME
+  symbolsUrl:build+"{{{ SYMBOLS_FILENAME }}}",
+#endif
+  streamingAssetsUrl:"./StreamingAssets",
+  companyName:"Workbench",
+  productName:"Domino Rescue",
+  productVersion:"1.0",
+  devicePixelRatio:Math.min(window.devicePixelRatio||1,1.5)
+};
+const loader=document.createElement("script");
+loader.src=build+"{{{ LOADER_FILENAME }}}";
+loader.onerror=showFailure;
+loader.onload=()=>createUnityInstance(canvas,config,value=>{progress.value=value;})
+  .then(()=>{panel.hidden=true;canvas.focus({preventScroll:true});})
+  .catch(showFailure);
+document.body.appendChild(loader);
+</script>
+</body>
+</html>
