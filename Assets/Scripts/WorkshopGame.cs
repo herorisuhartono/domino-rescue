@@ -9,7 +9,7 @@ namespace DominoRescue {
         Board board;
         readonly Board[] benches = new Board[4];
         Camera view;
-        Transform scenery, kit, robot, bridge, bell, cursor, starter, slip;
+        Transform scenery, kit, robot, bridge, bell, cursor, cursorArrow, starter, slip;
         readonly Dictionary<Cell,Transform> placed = new Dictionary<Cell,Transform>();
         readonly Dictionary<Color,Material> pigments = new Dictionary<Color,Material>();
         Shader paint;
@@ -17,16 +17,20 @@ namespace DominoRescue {
         AudioClip tick, thunk, chime, whoosh;
         Tool tool;
         int direction, unlocked;
-        bool running, rescued, muted, hints;
+        bool running, rescued, muted, hints, erasing, testedFirstBench;
+        End? lastFailure;
         Cell? hover, hintCell;
         string note;
-        GUIStyle big, small, medium, button, center;
-        Texture2D dark, control, selected, dim, ivory;
+        GUIStyle big, small, medium, bodyText, button, center, leftButton, keyText;
+        Texture2D dark, control, selected, dim, ivory, pale;
+        static readonly Color InkDark=Ink(0x101e24), UiPaper=Ink(0xfff3d9), UiQuiet=Ink(0xc9d9d6);
+        static readonly Color SuccessGreen=Ink(0xb4ead2), Warning=Ink(0xffb297);
         static readonly Color Cream=Ink(0xffe9c4), Coral=Ink(0xed6954), Gold=Ink(0xf7ba54), Teal=Ink(0x4dbfae),
             Navy=Ink(0x14272a), Brass=Ink(0xc59349), Wood=Ink(0xab6441), Blue=Ink(0x2b7088);
-        static readonly string[] Tools={"DOMINO","RAMP","FAN"};
-        static readonly string[] Dir={"RIGHT","AWAY","LEFT","TOWARD"};
-        static readonly string[] Fail={"Rescued!","The chain stopped on an empty square.","The chain landed in the channel.","A brass block stopped the chain.","The chain went off the work area.","The chain looped back."};
+        static readonly string[] Tools={"Domino","Ramp","Fan"};
+        static readonly string[] ToolEffect={"Hits the next square","Jumps exactly 2 squares","Hits the first piece within 3"};
+        static readonly string[] Dir={"RIGHT","UP","LEFT","DOWN"};
+        static readonly string[] DirGlyph={"→","↑","←","↓"};
         static Color Ink(uint rgb) => new Color(((rgb>>16)&255)/255f,((rgb>>8)&255)/255f,(rgb&255)/255f,1);
         static Vector3 Pos(Cell c) => new Vector3(c.X - 5,0,c.Z - 3.5f);
         static readonly Vector3 Home=new Vector3(-4,0,-2.25f);
@@ -105,8 +109,8 @@ namespace DominoRescue {
             if(scenery) Destroy(scenery.gameObject);
             placed.Clear();
             board=benches[index] ?? (benches[index]=new Board(index)); tool=Tool.Domino; direction=0; running=false; rescued=false; hints=false;
-            hover=null; hintCell=null;
-            note=board.Instruction;
+            hover=null; hintCell=null; erasing=false; lastFailure=null;
+            note=null;
             scenery=Group("Workshop",transform,Vector3.zero);
             kit=Group("Player parts",scenery,Vector3.zero);
             BuildBench();
@@ -121,7 +125,8 @@ namespace DominoRescue {
             Box("Cursor outline rear",cursor,0,.024f,.47f,.94f,.035f,.045f,Cream);
             Box("Cursor outline left",cursor,-.47f,.024f,0,.045f,.035f,.94f,Cream);
             Box("Cursor outline right",cursor,.47f,.024f,0,.045f,.035f,.94f,Cream);
-            Arrow(cursor,Cream,.035f);
+            cursorArrow=Group("Placement direction",cursor,Vector3.zero);
+            Arrow(cursorArrow,Cream,.035f);
             cursor.gameObject.SetActive(false);
             slip=Group("Chain stop marker",scenery,Vector3.zero);
             Box("Failed step",slip,0,.04f,0,.55f,.075f,.11f,Coral).localRotation=Quaternion.Euler(0,45,0);
@@ -222,8 +227,12 @@ namespace DominoRescue {
         float Left => (Screen.width-1280*Scale)*.5f;
         float Top => (Screen.height-720*Scale)*.5f;
         Vector2 UiMouse => new Vector2((Input.mousePosition.x-Left)/Scale,(Screen.height-Input.mousePosition.y-Top)/Scale);
-        static readonly Rect Header=new Rect(23,22,1234,88), Tray=new Rect(23,586,1234,111);
-        bool OnControls() => Header.Contains(UiMouse) || Tray.Contains(UiMouse) || (rescued && new Rect(379,234,522,211).Contains(UiMouse));
+        static readonly Rect Header=new Rect(24,17,1232,104), Tray=new Rect(24,554,1232,150);
+        static readonly Rect CompletePanel=new Rect(354,228,572,224);
+        static readonly Cell FirstPlacement=new Cell(2,4);
+        bool ShowFirstTile => board.Index==0 && !testedFirstBench && board.Parts.Count==0 && !hints;
+        bool OnControls() => !new Rect(0,0,1280,720).Contains(UiMouse) || Header.Contains(UiMouse) || Tray.Contains(UiMouse) ||
+            (rescued && CompletePanel.Contains(UiMouse));
         void Update() {
             view.orthographicSize=Mathf.Max(5.9f,10.05f/Mathf.Max(.45f,view.aspect));
             hover=null;
@@ -244,33 +253,42 @@ namespace DominoRescue {
                 if(Input.GetKeyDown(KeyCode.Z)) Undo();
                 if(Input.GetKeyDown(KeyCode.H)) Hint();
                 if(hover.HasValue) {
-                    if(Input.GetMouseButtonDown(0)) Put(hover.Value);
-                    if(Input.GetMouseButtonDown(1)) {
-                        if(board.Remove(hover.Value)) { Play(tick,.27f); Updated(); }
-                    }
+                    if(Input.GetMouseButtonDown(1) || (erasing && Input.GetMouseButtonDown(0))) Remove(hover.Value);
+                    else if(Input.GetMouseButtonDown(0)) Put(hover.Value);
                 }
             }
             if(Input.GetKeyDown(KeyCode.Space) && !running && !rescued) Test();
-            if(Input.GetKeyDown(KeyCode.Escape) && running) StopTest();
+            if(Input.GetKeyDown(KeyCode.Escape)) {
+                if(running) StopTest();
+                else if(erasing) erasing=false;
+            }
             if(rescued && Input.GetKeyDown(KeyCode.Return)) Next();
             cursor.gameObject.SetActive(hover.HasValue);
             if(hover.HasValue) {
                 cursor.position=Pos(hover.Value);
                 cursor.rotation=Quaternion.Euler(0,-90*direction,0);
+                cursorArrow.gameObject.SetActive(!erasing);
             }
             if(!running && !rescued) robot.localPosition=Home+Vector3.up*(.024f+.024f*Mathf.Sin(Time.unscaledTime*4));
         }
         void Choose(Tool t) {
             if(board.Limit[(int)t]<=0) return;
-            tool=t; Play(tick,.18f);
+            tool=t; erasing=false; note=null; Play(tick,.18f);
         }
         void Put(Cell c) {
             if(board.Set(c,new Part(tool,direction))) { Play(tick,.43f); Updated(); }
-            else if(board.Remaining(tool)==0) note="Tool tray is empty. Remove a piece to get it back.";
+            else if(board.Remaining(tool)==0) note=$"Out of {Tools[(int)tool].ToLowerInvariant()} pieces. Remove one to get it back.";
         }
-        void Rotate() { direction=(direction+1)%4; Play(tick,.2f); }
+        void Remove(Cell c) {
+            if(board.Remove(c)) { Play(tick,.27f); Updated(); }
+            else if(erasing) note="Pick an existing piece to remove.";
+        }
+        void Rotate() {
+            erasing=false; direction=(direction+1)%4; note=null;
+            Play(tick,.2f);
+        }
         void Updated() {
-            hintCell=null; note=board.Instruction;
+            hintCell=null; lastFailure=null; note=null;
             if(hints) FindHint();
             RenderParts(); slip.gameObject.SetActive(false);
         }
@@ -279,7 +297,10 @@ namespace DominoRescue {
             placed.Clear();
             foreach(var p in board.Parts) placed.Add(p.Key,BuildPart(kit,p.Key,p.Value));
         }
-        void Undo() { if(board.Undo()) { Updated(); Play(tick,.24f); } }
+        void Undo() {
+            if(board.Undo()) { Updated(); Play(tick,.24f); }
+            else note="Nothing to undo yet.";
+        }
         Vector2 ScreenPoint(Vector3 p) {
             var v=view.WorldToScreenPoint(p);
             return new Vector2((v.x-Left)/Scale,(Screen.height-v.y-Top)/Scale);
@@ -287,22 +308,28 @@ namespace DominoRescue {
         void Hint() {
             hints=!hints;
             hintCell=null;
-            if(!hints) { note=board.Instruction; return; }
+            lastFailure=null; slip.gameObject.SetActive(false);
+            if(!hints) { note=null; return; }
             FindHint();
         }
         void FindHint() {
             foreach(var step in Board.Solution(board.Index)) {
                 if(board.Parts.TryGetValue(step.Item1,out var current) && current.Tool==step.Item2.Tool && current.Direction==step.Item2.Direction) continue;
                 hintCell=step.Item1;
-                note=$"Try {Tools[(int)step.Item2.Tool].ToLowerInvariant()} pointing {Dir[step.Item2.Direction].ToLowerInvariant()} on the marked square.";
+                note=$"Place a {Tools[(int)step.Item2.Tool].ToLowerInvariant()} pointing {DirGlyph[step.Item2.Direction]} on the marked square.";
                 return;
             }
-            note="The guide route is ready. Press Test Run.";
+            note="The hint route is ready. Press Test chain.";
         }
         void Test() {
             if(running || rescued) return;
-            hintCell=null; slip.gameObject.SetActive(false);
-            note="Testing the chain…"; running=true;
+            if(board.Parts.Count==0) {
+                note=board.Index==0 ? "Place a domino on the highlighted square first." : "Place a piece next to Start first.";
+                return;
+            }
+            if(board.Index==0) testedFirstBench=true;
+            hintCell=null; lastFailure=null; slip.gameObject.SetActive(false);
+            note=null; running=true;
             StartCoroutine(Animate(board.Trace()));
         }
         void Restore() {
@@ -316,7 +343,7 @@ namespace DominoRescue {
         void StopTest() {
             StopAllCoroutines();
             running=false; rescued=false;
-            Restore(); note="Run stopped. Your layout is still here.";
+            Restore(); note="Test stopped. Your pieces are still in place.";
         }
         IEnumerator Animate(Run solution) {
             for(int i=0;i<solution.Activated.Count;i++) {
@@ -347,8 +374,11 @@ namespace DominoRescue {
                 }
             }
             if(solution.Outcome!=End.Delivered) {
-                if(Board.Inside(solution.Stop)) { slip.position=Pos(solution.Stop)+Vector3.up*.045f; slip.gameObject.SetActive(true); }
-                note=Fail[(int)solution.Outcome];
+                var stop=Board.Inside(solution.Stop) ? solution.Stop : solution.Activated[solution.Activated.Count-1];
+                slip.position=Pos(stop)+Vector3.up*(board.Solid.Contains(stop)?.50f:.085f);
+                slip.gameObject.SetActive(true);
+                lastFailure=solution.Outcome;
+                note=null;
                 Play(thunk,.20f);
                 yield return new WaitForSeconds(.52f);
                 Restore(); running=false; yield break;
@@ -372,11 +402,11 @@ namespace DominoRescue {
             if(board.Index<Free && unlocked<=board.Index) {
                 unlocked=board.Index+1; PlayerPrefs.SetInt("DominoRescue.Unlock",unlocked); PlayerPrefs.Save();
             }
-            Play(chime,.45f); running=false; rescued=true; note="Pip made it home.";
+            Play(chime,.45f); running=false; rescued=true; note=null;
         }
         void Next() {
             if(board.Index < Free) Open(board.Index+1);
-            else { rescued=false; Restore(); note=board.Instruction; }
+            else { rescued=false; Restore(); note=null; }
         }
         Texture2D Swatch(Color c) {
             var tex=new Texture2D(1,1,TextureFormat.RGBA32,false);
@@ -385,85 +415,167 @@ namespace DominoRescue {
         }
         void Styles() {
             if(big!=null) return;
-            dark=Swatch(Ink(0x14292a)); control=Swatch(Ink(0x25534d)); selected=Swatch(Ink(0x885529)); dim=Swatch(Ink(0x273837)); ivory=Swatch(Cream);
-            big=new GUIStyle(GUI.skin.label){fontSize=30,fontStyle=FontStyle.Bold};
-            small=new GUIStyle(GUI.skin.label){fontSize=15};
-            medium=new GUIStyle(GUI.skin.label){fontSize=19,fontStyle=FontStyle.Bold};
+            dark=Swatch(InkDark); control=Swatch(Ink(0x20383e)); selected=Swatch(Ink(0x365b58));
+            dim=Swatch(Ink(0x1a2a30)); ivory=Swatch(Color.white); pale=Swatch(Ink(0xf6d383));
+            big=new GUIStyle(GUI.skin.label){fontSize=32,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleLeft};
+            small=new GUIStyle(GUI.skin.label){fontSize=15,alignment=TextAnchor.MiddleLeft};
+            bodyText=new GUIStyle(small){fontSize=19};
+            medium=new GUIStyle(small){fontSize=21,fontStyle=FontStyle.Bold};
             center=new GUIStyle(medium){alignment=TextAnchor.MiddleCenter};
-            foreach(var s in new[]{big,small,medium,center}) s.normal.textColor=Cream;
+            keyText=new GUIStyle(small){alignment=TextAnchor.MiddleCenter,fontStyle=FontStyle.Bold};
+            foreach(var st in new[]{big,small,bodyText,medium,center,keyText}) {
+                st.normal.textColor=UiPaper;
+                st.padding=new RectOffset(0,0,0,0);
+            }
             button=new GUIStyle(GUI.skin.button){fontSize=17,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter};
-            button.normal.textColor=Cream; button.hover.textColor=Color.white;
+            button.normal.textColor=UiPaper; button.hover.textColor=Color.white; button.active.textColor=Color.white;
             button.normal.background=control; button.hover.background=selected; button.active.background=selected;
             button.onNormal.background=selected; button.onHover.background=selected;
+            button.border=new RectOffset(0,0,0,0);
+            button.padding=new RectOffset(0,0,0,0);
+            leftButton=new GUIStyle(button){alignment=TextAnchor.MiddleLeft};
         }
-        bool Btn(Rect rect,string caption,bool enabled=true,bool lit=false) {
-            var normal=button.normal.background;
-            button.normal.background=!enabled ? dim : lit ? selected : control;
+        void Fill(Rect r, Color color) {
+            var previous=GUI.color;
+            GUI.color=color;
+            GUI.DrawTexture(r,ivory);
+            GUI.color=previous;
+        }
+        void TextAt(Rect r,string text,GUIStyle style,Color color) {
+            var previous=style.normal.textColor;
+            style.normal.textColor=color;
+            GUI.Label(r,text,style);
+            style.normal.textColor=previous;
+        }
+        bool Btn(Rect rect,string caption,bool enabled=true,bool lit=false,bool primary=false,GUIStyle style=null) {
+            var st=style ?? button;
+            var previousColor=st.normal.textColor;
+            var previousBackground=st.normal.background;
+            st.normal.background=!enabled ? dim : primary ? pale : lit ? selected : control;
+            if(primary && enabled) st.normal.textColor=InkDark;
             var old=GUI.enabled;
             GUI.enabled=enabled && old;
-            bool clicked=GUI.Button(rect,caption,button);
-            GUI.enabled=old; button.normal.background=normal;
+            bool clicked=GUI.Button(rect,caption,st);
+            GUI.enabled=old; st.normal.background=previousBackground; st.normal.textColor=previousColor;
             return clicked;
         }
-        void Panel(Rect area) {
+        void Panel(Rect area,Color accent) {
+            Fill(new Rect(area.x+2,area.y+4,area.width,area.height),Ink(0x0b161a));
             GUI.DrawTexture(area,dark);
-            GUI.color=Gold;
-            GUI.DrawTexture(new Rect(area.x,area.y,area.width,2),ivory);
-            GUI.color=Color.white;
+            Fill(new Rect(area.x,area.y,area.width,2),accent);
         }
-        void Marker(Cell cell,string label) {
-            var p=ScreenPoint(Pos(cell)+new Vector3(0,.055f,-.38f));
-            GUI.DrawTexture(new Rect(p.x-24,p.y-9,48,18),dark);
-            GUI.Label(new Rect(p.x-22,p.y-11,46,22),label,small);
+        void Marker(Vector3 world,string label,Color accent) {
+            var p=ScreenPoint(world);
+            float width=Mathf.Max(64,small.CalcSize(new GUIContent(label)).x+18);
+            var badge=new Rect(p.x-width*.5f,p.y-27,width,23);
+            GUI.DrawTexture(badge,dark);
+            Fill(new Rect(badge.x,badge.yMax-2,badge.width,2),accent);
+            TextAt(badge,label,keyText,UiPaper);
+            Fill(new Rect(p.x-1,p.y-4,2,9),accent);
+        }
+        void Outline(Rect r,Color accent,float weight=2f) {
+            Fill(new Rect(r.x,r.y,r.width,weight),accent);
+            Fill(new Rect(r.x,r.yMax-weight,r.width,weight),accent);
+            Fill(new Rect(r.x,r.y,weight,r.height),accent);
+            Fill(new Rect(r.xMax-weight,r.y,weight,r.height),accent);
+        }
+        void Guide(Cell c,bool first) {
+            var p=ScreenPoint(Pos(c)+Vector3.up*.05f);
+            var size=first ? 37 : 34;
+            Outline(new Rect(p.x-size/2f,p.y-size/2f,size,size),Gold);
+            TextAt(new Rect(p.x-17,p.y-17,34,34),first?"1":"?",center,Gold);
+        }
+        void ToolCard(int i,Rect rect,bool edit) {
+            if(board.Limit[i]<=0) return;
+            bool active=!erasing && (int)tool==i;
+            Color accent=i==0?Coral:i==1?Gold:Teal;
+            if(Btn(rect,"",edit,active,false,leftButton)) Choose((Tool)i);
+            if(active) Outline(rect,accent);
+            Fill(new Rect(rect.x+11,rect.y+10,24,23),accent);
+            TextAt(new Rect(rect.x+11,rect.y+10,24,23),(i+1).ToString(),keyText,InkDark);
+            GUI.Label(new Rect(rect.x+45,rect.y+6,86,27),Tools[i],medium);
+            string count=board.Index==Free ? "∞" : board.Remaining((Tool)i).ToString();
+            TextAt(new Rect(rect.x+rect.width-59,rect.y+9,55,23),count+" left",small,UiQuiet);
+            TextAt(new Rect(rect.x+12,rect.y+39,rect.width-24,25),ToolEffect[i],small,UiQuiet);
+        }
+        string FailureHelp(End end) {
+            switch(end) {
+                case End.Empty: return "The chain hit an empty square. Add a piece at the ×, or rotate the last piece.";
+                case End.Water: return "The chain fell in the channel. Route around it or jump it with a Ramp.";
+                case End.Barrier: return "A brass block stopped the chain. Rotate a piece to go around it.";
+                case End.Edge: return "The chain went off the mat. Rotate the piece marked × back toward the board.";
+                case End.Cycle: return "The chain looped back. Turn a piece toward the bell.";
+                default: return "";
+            }
+        }
+        string Guidance() {
+            if(running) return lastFailure.HasValue ? FailureHelp(lastFailure.Value) : "Watch the chain. Ringing the bell lowers Pip’s bridge.";
+            if(rescued) return "The bell rang, and Pip crossed the bridge.";
+            if(!string.IsNullOrEmpty(note)) return note;
+            if(lastFailure.HasValue) return FailureHelp(lastFailure.Value);
+            if(erasing) return "Click a piece to remove it and return it to the tray.";
+            if(ShowFirstTile) return "Click the square marked 1 to place a domino beside Start.";
+            if(board.Index==0 && !testedFirstBench && board.Parts.ContainsKey(FirstPlacement))
+                return "Now press Test chain to see where it stops. Rotate pieces to turn around the brass block.";
+            if(board.Index==1) return "Use a Ramp to jump the blue channel. Its arrow shows the landing direction.";
+            if(board.Index==2) return "Use a Fan to reach the first piece up to three squares away.";
+            if(board.Index==Free) return "There’s no piece limit. Try a different route to the bell.";
+            return "Follow the arrows from Start to the bell, then press Test chain.";
         }
         void OnGUI() {
             Styles();
             var previous=GUI.matrix;
             GUI.matrix=Matrix4x4.TRS(new Vector3(Left,Top,0),Quaternion.identity,new Vector3(Scale,Scale,1));
-            Panel(Header); Panel(Tray);
-            GUI.Label(new Rect(41,30,460,27),"WORKBENCH  /  DOMINO RESCUE",small);
-            GUI.Label(new Rect(40,54,473,48),board.Name,big);
+            Panel(Header,Gold); Panel(Tray,lastFailure.HasValue ? Warning : Teal);
+            TextAt(new Rect(44,27,350,23),"DOMINO RESCUE  /  WORKSHOP",small,Gold);
+            GUI.Label(new Rect(44,52,367,52),board.Name,big);
+            TextAt(new Rect(422,33,500,27),"Ring the bell to lower Pip’s bridge.",medium,UiPaper);
             for(int i=0;i<4;i++) {
                 int index=i;
-                if(Btn(new Rect(500+i*113,44,106,43),i==Free?"FREE BENCH":"BENCH "+(i+1),i<=unlocked && !running,i==board.Index)) Open(index);
+                string label=i==Free ? "Free bench" : "Bench "+(i+1);
+                if(i>unlocked) label=i==Free ? "Free · locked" : (i+1)+" · locked";
+                if(Btn(new Rect(422+i*116,70,108,33),label,i<=unlocked && !running,i==board.Index)) Open(index);
             }
-            if(Btn(new Rect(976,44,92,43),muted?"MUTED":"SOUND")) {
+            if(Btn(new Rect(906,52,112,46),muted?"Sound off":"Sound on")) {
                 muted=!muted; if(muted) speaker.Stop(); PlayerPrefs.SetInt("DominoRescue.Mute",muted?1:0); PlayerPrefs.Save(); Play(tick,.23f);
             }
-            if(Btn(new Rect(1080,44,157,43),running?"STOP":rescued?"NEXT":"TEST RUN",true,!running)) {
+            if(Btn(new Rect(1030,39,204,59),running?"Stop test":rescued?"Continue":"Test chain  ›",true,false,!running)) {
                 if(running) StopTest(); else if(rescued) Next(); else Test();
             }
-            GUI.Label(new Rect(42,593,1190,32),note,medium);
-            for(int i=0;i<3;i++) {
-                int remaining=board.Remaining((Tool)i);
-                string count=board.Index==Free ? "∞" : remaining.ToString();
-                if(Btn(new Rect(42+i*151,631,143,34),$"{i+1}  {Tools[i]}  /  {count}",!running&&!rescued&&board.Limit[i]>0,(int)tool==i)) Choose((Tool)i);
+
+            bool edit=!running && !rescued;
+            TextAt(new Rect(44,564,1185,32),Guidance(),bodyText,lastFailure.HasValue?Warning:rescued?SuccessGreen:UiPaper);
+            int traySlot=0;
+            for(int i=0;i<3;i++) if(board.Limit[i]>0) {
+                ToolCard(i,new Rect(44+traySlot*221,601,211,68),edit);
+                traySlot++;
             }
-            if(Btn(new Rect(509,631,160,34),"R  "+Dir[direction],!running&&!rescued)) Rotate();
-            if(Btn(new Rect(678,631,108,34),"Z  UNDO",!running&&!rescued)) Undo();
-            if(Btn(new Rect(795,631,100,34),"H  HINT",!running&&!rescued,hints)) Hint();
-            if(Btn(new Rect(905,631,116,34),"CLEAR",!running&&!rescued&&board.Parts.Count>0)) { board.Clear(); Updated(); }
-            if(Btn(new Rect(1030,631,205,34),"RESET RUN",!running)) {
-                rescued=false; slip.gameObject.SetActive(false); Restore(); note=board.Instruction;
+            if(Btn(new Rect(718,601,147,42),"Rotate "+DirGlyph[direction]+"  ·  R",edit)) Rotate();
+            if(Btn(new Rect(874,601,113,42),erasing?"Removing":"Remove",edit,erasing)) { erasing=!erasing; note=null; }
+            if(Btn(new Rect(996,601,102,42),"Undo  ·  Z",edit)) Undo();
+            if(Btn(new Rect(1107,601,127,42),hints?"Hide hint":"Hint  ·  H",edit,hints)) Hint();
+            TextAt(new Rect(718,646,516,30),erasing?"Select a piece on the board.":"Arrow: "+Dir[direction]+"   /   click a square to place or replace.",small,UiQuiet);
+            TextAt(new Rect(44,676,1180,20),"SPACE  Test chain     /     RIGHT-CLICK  Remove a piece",small,UiQuiet);
+            if(!rescued) {
+                Marker(Pos(board.Starter)+new Vector3(0,.24f,-.35f),"START",Gold);
+                Marker(Pos(board.Bell)+new Vector3(0,.27f,-.27f),"BELL",Gold);
+                Marker(robot.position+new Vector3(0,.79f,-.25f),"PIP",Teal);
             }
-            GUI.Label(new Rect(42,667,1190,24),"CLICK  Place or replace     /     RIGHT-CLICK  Remove     /     SPACE  Test     /     ESC  Stop",small);
-            if(!running && !rescued) {
-                Marker(board.Starter,"START");
-                Marker(board.Bell,"BELL");
-            }
-            if(hintCell.HasValue && !running && !rescued) {
-                var h=ScreenPoint(Pos(hintCell.Value)+Vector3.up*.04f);
-                GUI.color=Gold; GUI.Box(new Rect(h.x-18,h.y-18,36,36),""); GUI.color=Color.white;
-                GUI.Label(new Rect(h.x-12,h.y-19,24,37),"?",center);
+            if(edit) {
+                if(hintCell.HasValue) Guide(hintCell.Value,false);
+                else if(ShowFirstTile) Guide(FirstPlacement,true);
             }
             if(rescued) {
-                Panel(new Rect(379,234,522,211));
-                GUI.Label(new Rect(399,246,482,40),board.Index>=2?"WORKBENCH COMPLETE":"RESCUE COMPLETE",center);
-                GUI.Label(new Rect(399,294,482,38),"Pip made it home.",center);
-                if(Btn(new Rect(412,365,217,49),board.Index>=2?"FREE BENCH":"NEXT BENCH",true,true)) Next();
-                if(Btn(new Rect(641,365,217,49),"REPLAY THIS BENCH")) { rescued=false; Restore(); note=board.Instruction; }
+                Fill(new Rect(0,121,1280,433),new Color(.02f,.06f,.07f,.64f));
+                Panel(CompletePanel,Teal);
+                TextAt(new Rect(378,249,524,33),board.Index==Free?"FREE BENCH":"RESCUE COMPLETE",center,SuccessGreen);
+                TextAt(new Rect(378,293,524,49),"Pip made it home.",bigCentered(),UiPaper);
+                if(Btn(new Rect(379,374,258,49),board.Index>=2 && board.Index<Free?"Open free bench":board.Index==Free?"Keep building":"Next bench  ›",true,false,true)) Next();
+                if(Btn(new Rect(646,374,254,49),"Edit this layout")) { rescued=false; Restore(); note=null; }
             }
             GUI.matrix=previous;
         }
+        GUIStyle largeCenter;
+        GUIStyle bigCentered() => largeCenter ?? (largeCenter=new GUIStyle(big){alignment=TextAnchor.MiddleCenter});
     }
 }
