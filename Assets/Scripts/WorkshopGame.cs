@@ -13,7 +13,8 @@ namespace DominoRescue {
         bool orbiting, mouseWasInside;
         Vector2 lastOrbitMouse;
         float orbitYaw, targetYaw, yawVelocity;
-        float orbitPitch=26f, targetPitch=26f, pitchVelocity;
+        const float SceneScale=1.16f, InitialPitch=24f;
+        float orbitPitch=InitialPitch, targetPitch=InitialPitch, pitchVelocity;
         readonly Dictionary<Cell,Transform> placed = new Dictionary<Cell,Transform>();
         readonly Dictionary<Color,Material> pigments = new Dictionary<Color,Material>();
         Shader paint;
@@ -46,6 +47,7 @@ namespace DominoRescue {
                 new GameObject("Workshop runtime").AddComponent<WorkshopGame>();
         }
         void Awake() {
+            transform.localScale=Vector3.one*SceneScale;
             QualitySettings.vSyncCount=0; Application.targetFrameRate=60;
             Screen.sleepTimeout=SleepTimeout.NeverSleep;
             paint=Resources.Load<Shader>("WorkshopLit");
@@ -55,7 +57,7 @@ namespace DominoRescue {
             var sun=new GameObject("Window light").AddComponent<Light>();
             sun.type=LightType.Directional; sun.color=Ink(0xffd7a2); sun.intensity=1.05f; sun.shadows=LightShadows.Soft;
             sun.transform.rotation=Quaternion.Euler(50,-28,0);
-            QualitySettings.shadowDistance=33; QualitySettings.shadowResolution=ShadowResolution.Medium;
+            QualitySettings.shadowDistance=36; QualitySettings.shadowResolution=ShadowResolution.Medium;
             var fill=new GameObject("Bench fill").AddComponent<Light>();
             fill.type=LightType.Directional; fill.color=Ink(0x92c9ff); fill.intensity=.29f; fill.transform.rotation=Quaternion.Euler(40,150,0);
             view=new GameObject("Bench camera").AddComponent<Camera>();
@@ -238,10 +240,10 @@ namespace DominoRescue {
             Box("Tool base",orient,0,.034f,0,.81f,.068f,.81f,Ink(0x23443f));
             Arrow(orient,Cream,.085f);
             if(part.Tool==Tool.Domino) {
-                Box("Painted domino",body,-.13f,.34f,0,.24f,.68f,.53f,main);
-                for(int i=-1;i<=1;i++) Orb("Painted dot",body,-.002f,.48f,i*.135f,.021f,.07f,.07f,Cream);
-                Orb("Painted dot",body,-.002f,.22f,0,.021f,.08f,.08f,Cream);
-                Box("Divider",body,-.002f,.34f,0,.025f,.03f,.43f,Cream);
+                Box("Painted domino",body,-.15f,.42f,0,.28f,.84f,.66f,main);
+                for(int i=-1;i<=1;i++) Orb("Painted dot",body,-.004f,.60f,i*.17f,.025f,.089f,.089f,Cream);
+                Orb("Painted dot",body,-.004f,.27f,0,.025f,.100f,.100f,Cream);
+                Box("Divider",body,-.004f,.42f,0,.029f,.037f,.53f,Cream);
             } else if(part.Tool==Tool.Ramp) {
                 Box("Ramp foot",body,-.12f,.09f,0,.58f,.16f,.54f,Wood);
                 Box("Maple incline",body,-.10f,.23f,0,.66f,.15f,.58f,main).localRotation=Quaternion.Euler(0,0,26);
@@ -263,7 +265,7 @@ namespace DominoRescue {
         float Left => (Screen.width-1280*Scale)*.5f;
         float Top => (Screen.height-720*Scale)*.5f;
         Vector2 UiMouse => new Vector2((Input.mousePosition.x-Left)/Scale,(Screen.height-Input.mousePosition.y-Top)/Scale);
-        static readonly Rect Header=new Rect(24,17,1232,104), Tray=new Rect(24,554,1232,150);
+        static readonly Rect Header=new Rect(24,12,1232,100), Tray=new Rect(24,585,1232,119);
         static readonly Rect CompletePanel=new Rect(354,228,572,224);
         static readonly Cell FirstPlacement=new Cell(2,4);
         bool ShowFirstTile => board.Index==0 && !testedFirstBench && board.Parts.Count==0 && !hints;
@@ -287,17 +289,17 @@ namespace DominoRescue {
             var rotation=Quaternion.Euler(orbitPitch,orbitYaw,0);
             var right=rotation*Vector3.right;
             var up=rotation*Vector3.up;
-            // Frame the full wood rim horizontally and the playable mat vertically. The table
-            // apron is decorative and can run behind the tray for a closer default view.
-            float halfWidth=Mathf.Abs(right.x)*7.19f+Mathf.Abs(right.z)*5.18f;
-            float halfHeight=Mathf.Abs(up.x)*5.57f+Mathf.Abs(up.z)*4.02f+Mathf.Abs(up.y)*.76f;
-            float pixelsPerUnit=Mathf.Max(1,Mathf.Min(582*Scale/halfWidth,193*Scale/halfHeight));
-            float size=Screen.height/(2*pixelsPerUnit);
-            view.orthographicSize=size;
-            float centerY=(Header.yMax+Tray.y)*.5f;
+            // Fit the playable tiles and labels, not the decorative table rim. Refit at
+            // every yaw so the tighter framing never hides a corner behind the HUD.
+            float halfWidth=(Mathf.Abs(right.x)*5.57f+Mathf.Abs(right.z)*4.02f)*SceneScale;
+            float halfHeight=(Mathf.Abs(up.x)*5.57f+Mathf.Abs(up.z)*4.02f+Mathf.Abs(up.y)*.76f)*SceneScale;
+            float upper=Header.yMax+31, lower=Tray.y-13;
+            float pixelsPerUnit=Mathf.Max(1,Mathf.Min(587*Scale/halfWidth,(lower-upper)*.5f*Scale/halfHeight));
+            view.orthographicSize=Screen.height/(2*pixelsPerUnit);
+            float centerY=(upper+lower)*.5f;
             float verticalOffset=(360-centerY)*Scale/pixelsPerUnit;
-            var target=new Vector3(0,.53f,0) - up*verticalOffset;
-            view.transform.SetPositionAndRotation(target-(rotation*Vector3.forward)*21,rotation);
+            var target=transform.TransformPoint(new Vector3(0,.53f,0))-up*verticalOffset;
+            view.transform.SetPositionAndRotation(target-(rotation*Vector3.forward)*15,rotation);
         }
         int ScreenDirection(int boardDirection) {
             var dir=BoardDirection[boardDirection];
@@ -329,7 +331,7 @@ namespace DominoRescue {
                 Ray ray=view.ScreenPointToRay(Input.mousePosition);
                 var plane=new Plane(Vector3.up,Vector3.zero);
                 if(plane.Raycast(ray,out float distance)) {
-                    var p=ray.GetPoint(distance);
+                    var p=transform.InverseTransformPoint(ray.GetPoint(distance));
                     var cell=new Cell(Mathf.FloorToInt(p.x+5.5f),Mathf.FloorToInt(p.z+4));
                     if(board.Editable(cell)) hover=cell;
                 }
@@ -354,7 +356,7 @@ namespace DominoRescue {
             if(rescued && Input.GetKeyDown(KeyCode.Return)) Next();
             cursor.gameObject.SetActive(hover.HasValue);
             if(hover.HasValue) {
-                cursor.position=Pos(hover.Value);
+                cursor.localPosition=Pos(hover.Value);
                 cursor.rotation=Quaternion.Euler(0,-90*direction,0);
                 cursorArrow.gameObject.SetActive(!erasing);
             }
@@ -391,7 +393,7 @@ namespace DominoRescue {
             else note="Nothing to undo yet.";
         }
         Vector2 ScreenPoint(Vector3 p) {
-            var v=view.WorldToScreenPoint(p);
+            var v=view.WorldToScreenPoint(transform.TransformPoint(p));
             return new Vector2((v.x-Left)/Scale,(Screen.height-v.y-Top)/Scale);
         }
         void Hint() {
@@ -455,7 +457,7 @@ namespace DominoRescue {
                     Vector3 a=Pos(loc), b=Pos(target);
                     for(float time=0;time<.35f;time+=Time.deltaTime) {
                         float f=Mathf.Clamp01(time/.35f);
-                        pulse.position=Vector3.Lerp(a,b,f)+Vector3.up*(.25f+Mathf.Sin(f*Mathf.PI)*(part.Tool==Tool.Ramp?.74f:.09f));
+                        pulse.localPosition=Vector3.Lerp(a,b,f)+Vector3.up*(.25f+Mathf.Sin(f*Mathf.PI)*(part.Tool==Tool.Ramp?.74f:.09f));
                         if(part.Tool==Tool.Fan) body.Find("Fan rotor").Rotate(24,0,0);
                         yield return null;
                     }
@@ -464,7 +466,7 @@ namespace DominoRescue {
             }
             if(solution.Outcome!=End.Delivered) {
                 var stop=Board.Inside(solution.Stop) ? solution.Stop : solution.Activated[solution.Activated.Count-1];
-                slip.position=Pos(stop)+Vector3.up*(board.Solid.Contains(stop)?.50f:.085f);
+                slip.localPosition=Pos(stop)+Vector3.up*(board.Solid.Contains(stop)?.50f:.085f);
                 slip.gameObject.SetActive(true);
                 lastFailure=solution.Outcome;
                 note=null;
@@ -585,7 +587,7 @@ namespace DominoRescue {
             GUI.Label(new Rect(rect.x+45,rect.y+6,86,27),Tools[i],medium);
             string count=board.Index==Free ? "∞" : board.Remaining((Tool)i).ToString();
             TextAt(new Rect(rect.x+rect.width-59,rect.y+9,55,23),count+" left",small,UiQuiet);
-            TextAt(new Rect(rect.x+12,rect.y+39,rect.width-24,25),ToolEffect[i],small,UiQuiet);
+            TextAt(new Rect(rect.x+12,rect.y+29,rect.width-24,21),ToolEffect[i],small,UiQuiet);
         }
         string FailureHelp(End end) {
             switch(end) {
@@ -634,32 +636,32 @@ namespace DominoRescue {
             }
 
             bool edit=!running && !rescued && !orbiting;
-            TextAt(new Rect(44,564,1185,32),Guidance(),bodyText,lastFailure.HasValue?Warning:rescued?SuccessGreen:UiPaper);
+            TextAt(new Rect(44,589,1185,28),Guidance(),bodyText,lastFailure.HasValue?Warning:rescued?SuccessGreen:UiPaper);
             int traySlot=0;
             for(int i=0;i<3;i++) if(board.Limit[i]>0) {
-                ToolCard(i,new Rect(44+traySlot*221,601,211,68),edit);
+                ToolCard(i,new Rect(44+traySlot*221,619,211,54),edit);
                 traySlot++;
             }
             int facing=ScreenDirection(direction);
-            if(Btn(new Rect(718,601,147,42),"Rotate "+DirGlyph[facing]+"  ·  R",edit)) Rotate();
-            if(Btn(new Rect(874,601,113,42),erasing?"Removing":"Remove",edit,erasing)) { erasing=!erasing; note=null; }
-            if(Btn(new Rect(996,601,102,42),"Undo  ·  Z",edit)) Undo();
-            if(Btn(new Rect(1107,601,127,42),hints?"Hide hint":"Hint  ·  H",edit,hints)) Hint();
+            if(Btn(new Rect(718,619,147,36),"Rotate "+DirGlyph[facing]+"  ·  R",edit)) Rotate();
+            if(Btn(new Rect(874,619,113,36),erasing?"Removing":"Remove",edit,erasing)) { erasing=!erasing; note=null; }
+            if(Btn(new Rect(996,619,102,36),"Undo  ·  Z",edit)) Undo();
+            if(Btn(new Rect(1107,619,127,36),hints?"Hide hint":"Hint  ·  H",edit,hints)) Hint();
             string placement=orbiting?"Building is paused while orbiting.":erasing?"Select a piece on the board.":"Arrow: "+Dir[facing]+"   /   click a square to place or replace.";
-            TextAt(new Rect(718,646,516,30),placement,small,UiQuiet);
+            TextAt(new Rect(718,656,516,22),placement,small,UiQuiet);
             TextAt(new Rect(44,676,900,20),orbiting?"MOVE MOUSE  Turn or tilt   /   LEFT or RIGHT arrow  Turn   /   ESC or MIDDLE CLICK  Stop":"MIDDLE CLICK  Orbit 360°     /     SPACE  Test chain     /     RIGHT-CLICK  Remove",small,UiQuiet);
             if(!running && !rescued && Btn(new Rect(1046,676,188,22),orbiting?"Back to building":"Orbit view",true,orbiting)) SetOrbit(!orbiting);
             if(!rescued) {
                 Marker(Pos(board.Starter)+new Vector3(0,.24f,-.35f),"START",Gold);
                 Marker(Pos(board.Bell)+new Vector3(0,.27f,-.27f),"BELL",Gold);
-                Marker(robot.position+new Vector3(0,.79f,-.25f),"PIP",Teal);
+                Marker(robot.localPosition+new Vector3(0,.79f,-.25f),"PIP",Teal);
             }
             if(edit) {
                 if(hintCell.HasValue) Guide(hintCell.Value,false);
                 else if(ShowFirstTile) Guide(FirstPlacement,true);
             }
             if(rescued) {
-                Fill(new Rect(0,121,1280,433),new Color(.02f,.06f,.07f,.64f));
+                Fill(new Rect(0,Header.yMax,1280,Tray.y-Header.yMax),new Color(.02f,.06f,.07f,.64f));
                 Panel(CompletePanel,Teal);
                 TextAt(new Rect(378,249,524,33),board.Index==Free?"FREE BENCH":"RESCUE COMPLETE",center,SuccessGreen);
                 TextAt(new Rect(378,293,524,49),"Pip made it home.",bigCentered(),UiPaper);
