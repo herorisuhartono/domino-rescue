@@ -38,11 +38,18 @@ namespace DominoRescue {
             string page=File.ReadAllText(index);
             const string id="domino-canvas-input";
             if(page.Contains(id)) return;
+            const string viewport="<style id=\"domino-viewport\">html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#211819}" +
+                "#unity-container,#unity-container.unity-desktop,#unity-container.unity-mobile{position:fixed!important;inset:0!important;width:100%!important;height:100%!important;transform:none!important}" +
+                "#unity-canvas{display:block;width:100%!important;height:100%!important;touch-action:none;outline:none}" +
+                "#unity-footer{display:none!important}</style>\n";
+            int head=page.IndexOf("</head>",StringComparison.OrdinalIgnoreCase);
+            page=head<0?viewport+page:page.Insert(head,viewport);
             const string script="<script id=\"domino-canvas-input\">" +
                 "(()=>{const c=document.getElementById('unity-canvas')||document.querySelector('canvas');if(!c)return;" +
                 "const middle=e=>{if(e.button===1)e.preventDefault();};" +
                 "c.addEventListener('mousedown',middle,{passive:false});" +
                 "c.addEventListener('auxclick',middle,{passive:false});" +
+                "c.addEventListener('wheel',e=>e.preventDefault(),{passive:false});" +
                 "c.addEventListener('contextmenu',e=>e.preventDefault());})();</script>\n";
             int end=page.LastIndexOf("</body>",StringComparison.OrdinalIgnoreCase);
             File.WriteAllText(index,end<0?page+script:page.Insert(end,script));
